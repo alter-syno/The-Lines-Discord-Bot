@@ -1,0 +1,28 @@
+{
+    "title": "🎵 Welcome to The Lines",
+    "tagline": "Where sound meets vision.",
+    "description": "The Lines is a creative community built around music, production, and collaboration. Whether you're an artist, producer, songwriter, or just someone who appreciates good sound — this is your space.\n\nWe host song submissions, curated playlists, radio sessions, and community events to spotlight underground talent and connect creators across genres.",
+    "highlights": [
+        {
+            "emoji": "🎧",
+            "label": "Music First",
+            "detail": "Submit your tracks, get reviewed by the team, and earn a spot on our curated channels."
+        },
+        {
+            "emoji": "📻",
+            "label": "Live Radio",
+            "detail": "Tune in to our community radio — a continuous mix of tracks handpicked from submissions and the community."
+        },
+        {
+            "emoji": "🤝",
+            "label": "Collaborate",
+            "detail": "Find other producers, vocalists, and creatives to work with. Build something together."
+        },
+        {
+            "emoji": "🏷️",
+            "label": "Roles & Identity",
+            "detail": "Pick your roles to let people know who you are and what you do."
+        }
+    ],
+    "footer": "Verify yourself to unlock the full server. We're glad you're here."
+}

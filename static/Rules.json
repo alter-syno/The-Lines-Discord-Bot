@@ -1,0 +1,56 @@
+{
+    "title": "📋 The Lines — Server Rules",
+    "rules": [
+        {
+            "number": 1,
+            "heading": "Respect Everyone",
+            "description": "Treat all members with respect. No harassment, hate speech, slurs, personal attacks, or discrimination of any kind. We're here to build, not tear down."
+        },
+        {
+            "number": 2,
+            "heading": "No Spam or Self-Promotion",
+            "description": "Do not flood channels with repeated messages, links, or unsolicited promotions. Use the designated channels for sharing your work."
+        },
+        {
+            "number": 3,
+            "heading": "Keep It Clean",
+            "description": "No NSFW content, graphic imagery, or disturbing media anywhere in the server. This is a creative space — keep it professional."
+        },
+        {
+            "number": 4,
+            "heading": "Stay On Topic",
+            "description": "Use channels for their intended purpose. Off-topic conversations belong in general chat. This keeps the server organized for everyone."
+        },
+        {
+            "number": 5,
+            "heading": "No Impersonation",
+            "description": "Do not impersonate other members, staff, artists, or public figures. Use your own identity and be genuine."
+        },
+        {
+            "number": 6,
+            "heading": "Respect Intellectual Property",
+            "description": "Do not share pirated content, leaked material, or anything you do not have the rights to distribute. Credit original creators when sharing work."
+        },
+        {
+            "number": 7,
+            "heading": "Listen to Staff",
+            "description": "Moderators and admins have the final say. If you're asked to stop doing something, stop. Arguing with moderation decisions in public channels is not allowed."
+        },
+        {
+            "number": 8,
+            "heading": "No Drama or Toxicity",
+            "description": "Keep personal conflicts out of public channels. If you have an issue with another member, handle it privately or contact a moderator."
+        },
+        {
+            "number": 9,
+            "heading": "English Only in Main Channels",
+            "description": "To keep conversations accessible, please use English in the main channels. Other languages are welcome in designated spaces."
+        },
+        {
+            "number": 10,
+            "heading": "Have Fun & Create",
+            "description": "This server exists for music, creativity, and community. Contribute positively, support each other, and make something great."
+        }
+    ],
+    "footer": "Breaking these rules may result in a warning, mute, kick, or permanent ban at the discretion of the moderation team."
+}
