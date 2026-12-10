@@ -12,6 +12,7 @@ const {
 const { buildNotificationPayload } = require('./YouTubeViewBuilders');
 const { checkYouTubeUpdates, startRapidPolling } = require('./YouTubeLogic');
 const { getChannelLatestVideo } = require('./YouTubeHelpers');
+const { fetchChannelAvatar } = require('./YouTubeFeedService');
 
 function setupYouTubeNotification(client) {
     const startTracker = async () => {
@@ -33,7 +34,8 @@ function setupYouTubeNotification(client) {
                 storeUpload({ channel, video, source: 'main' }).catch(() => {});
 
                 console.log(`[YouTube Notification] Dispatching alert to Discord for ${channel.name}: "${video.title}"`);
-                const payload = buildNotificationPayload(channel, video);
+                const liveAvatar = await fetchChannelAvatar(channel).catch(() => channel.avatar);
+                const payload = buildNotificationPayload({ ...channel, avatar: liveAvatar || channel.avatar }, video);
                 await destChannel.send(payload);
 
                 markAsNotified(video.videoId).catch(() => {});
@@ -84,7 +86,8 @@ function setupYouTubeNotification(client) {
             return statusMsg?.edit(`❌ No videos found for **${targetChannel.name}**.`).catch(() => {});
         }
 
-        const payload = buildNotificationPayload(targetChannel, latest);
+        const liveAvatar = await fetchChannelAvatar(targetChannel).catch(() => targetChannel.avatar);
+        const payload = buildNotificationPayload({ ...targetChannel, avatar: liveAvatar || targetChannel.avatar }, latest);
         const destChannel = client.channels.cache.get(YOUTUBE_NOTIFICATION_CHANNEL_ID) 
             || await client.channels.fetch(YOUTUBE_NOTIFICATION_CHANNEL_ID).catch(() => null);
 

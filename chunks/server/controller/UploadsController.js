@@ -1,10 +1,26 @@
 const { MONITORED_CHANNELS } = require('../../data/youtube');
-const YouTubeUpload = require('../../database/models/YouTubeUpload');
+const {
+    fetchChannelAvatar,
+    fetchChannelRssVideos,
+    fetchYouTubeChannelFullData,
+} = require('../../youtube/chunks/YouTubeFeedService');
 
 function clampLimit(raw, fallback = 12, max = 50) {
     const parsed = Number.parseInt(raw, 10);
     if (Number.isNaN(parsed) || parsed <= 0) return fallback;
     return Math.min(parsed, max);
+}
+
+function toChannelSlug(name) {
+    return String(name || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+}
+
+function toTimestamp(value) {
+    if (!value) return 0;
+    const ms = new Date(value).getTime();
+    return Number.isNaN(ms) ? 0 : ms;
 }
 
 async function getApiUploads(req, res) {
@@ -13,72 +29,42 @@ async function getApiUploads(req, res) {
         const channelFilter = typeof req.query.channelId === 'string'
             ? req.query.channelId.trim()
             : '';
+        const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
 
-        const query = channelFilter ? { channelId: channelFilter } : {};
-        const allDocs = await YouTubeUpload.find(query)
-            .sort({ detectedAt: -1 })
-            .limit(500)
-            .lean();
+        const targetChannels = MONITORED_CHANNELS.filter((ch) => {
+            if (!ch.channelId) return false;
+            if (channelFilter && ch.channelId !== channelFilter) return false;
+            return true;
+        });
 
-        const groupedByChannel = new Map();
-
-        for (const doc of allDocs) {
-            if (!doc.channelId) continue;
-            if (!groupedByChannel.has(doc.channelId)) {
-                groupedByChannel.set(doc.channelId, []);
-            }
-            const list = groupedByChannel.get(doc.channelId);
-            if (list.length < limitPerChannel) {
-                list.push({
-                    videoId: doc.videoId,
-                    channelId: doc.channelId,
-                    channelName: doc.channelName || '',
-                    channelHandle: doc.channelHandle || '',
-                    channelUrl: doc.channelUrl || '',
-                    title: doc.title || 'Untitled Video',
-                    videoUrl: doc.videoUrl || `https://www.youtube.com/watch?v=${doc.videoId}`,
-                    thumbnail: doc.thumbnail || `https://i.ytimg.com/vi/${doc.videoId}/hqdefault.jpg`,
-                    authorName: doc.authorName || doc.channelName || '',
-                    detectedAt: doc.detectedAt || doc.createdAt || null,
-                    notifiedToDiscord: Boolean(doc.notifiedToDiscord),
-                    notifiedAt: doc.notifiedAt || null,
-                    source: doc.source || 'worker',
-                });
-            }
-        }
+        const liveResults = await Promise.allSettled(
+            targetChannels.map(async (ch) => {
+                const [rssVideos, liveAvatar] = await Promise.all([
+                    fetchChannelRssVideos(ch, limitPerChannel, { forceRefresh }),
+                    fetchChannelAvatar(ch, { forceRefresh }),
+                ]);
+                return { ch, rssVideos, liveAvatar };
+            })
+        );
 
         const channels = [];
-        const seenChannelIds = new Set();
+        for (const result of liveResults) {
+            if (result.status !== 'fulfilled') continue;
+            const { ch, rssVideos, liveAvatar } = result.value;
+            const videos = rssVideos
+                .slice()
+                .sort((a, b) => toTimestamp(b.detectedAt) - toTimestamp(a.detectedAt))
+                .slice(0, limitPerChannel);
 
-        for (const ch of MONITORED_CHANNELS) {
-            if (!ch.channelId) continue;
-            if (channelFilter && ch.channelId !== channelFilter) continue;
-
-            seenChannelIds.add(ch.channelId);
-            const videos = groupedByChannel.get(ch.channelId) || [];
             channels.push({
                 channelId: ch.channelId,
+                slug: toChannelSlug(ch.name),
                 name: ch.name,
                 handle: ch.handle || '',
                 url: ch.url || '',
-                avatar: ch.avatar || '',
+                avatar: liveAvatar || ch.avatar || '',
                 totalUploads: videos.length,
                 lastUploadAt: videos[0]?.detectedAt || null,
-                videos,
-            });
-        }
-
-        for (const [channelId, videos] of groupedByChannel.entries()) {
-            if (seenChannelIds.has(channelId)) continue;
-            const first = videos[0];
-            channels.push({
-                channelId,
-                name: first?.channelName || 'Unknown Channel',
-                handle: first?.channelHandle || '',
-                url: first?.channelUrl || '',
-                avatar: '',
-                totalUploads: videos.length,
-                lastUploadAt: first?.detectedAt || null,
                 videos,
             });
         }
@@ -101,4 +87,45 @@ async function getApiUploads(req, res) {
     }
 }
 
-module.exports = { getApiUploads };
+async function getApiChannelPage(req, res) {
+    try {
+        const raw = decodeURIComponent(String(req.params.slugOrId || '')).trim();
+        const normalized = toChannelSlug(raw.replace(/^@/, ''));
+        const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+
+        const matched = MONITORED_CHANNELS.find((ch) => {
+            if (!ch.channelId) return false;
+            if (ch.channelId === raw) return true;
+            if (toChannelSlug(ch.name) === normalized) return true;
+            if (ch.handle && toChannelSlug(ch.handle) === normalized) return true;
+            return false;
+        });
+
+        if (!matched) {
+            return res.status(404).json({
+                status: 'error',
+                message: 'Channel not found.',
+            });
+        }
+
+        const data = await fetchYouTubeChannelFullData(matched, { forceRefresh });
+
+        return res.status(200).json({
+            status: 'ok',
+            fetchedAt: new Date().toISOString(),
+            channel: {
+                ...data.channel,
+                slug: toChannelSlug(matched.name),
+            },
+            tabs: data.tabs,
+        });
+    } catch (err) {
+        console.error('[UploadsController] Failed to fetch channel page:', err.message);
+        return res.status(500).json({
+            status: 'error',
+            message: 'Failed to load YouTube channel data from server.',
+        });
+    }
+}
+
+module.exports = { getApiUploads, getApiChannelPage };
