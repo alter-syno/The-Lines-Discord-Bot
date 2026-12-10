@@ -68,6 +68,13 @@ const MONITORED_CHANNELS = [
         channelId: process.env.YT_JHON_CHANNEL_ID,
         url: process.env.YT_JHON_URL,
         avatar: process.env.YT_JHON_AVATAR
+    },
+    {
+        name: 'Bass Supreme',
+        handle: process.env.YT_BASS_SUPREME_HANDLE,
+        channelId: process.env.YT_BASS_SUPREME_CHANNEL_ID,
+        url: process.env.YT_BASS_SUPREME_URL,
+        avatar: process.env.YT_BASS_SUPREME_AVATAR
     }
 ];
 

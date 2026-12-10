@@ -174,6 +174,7 @@ async function runYouTubeCheck(options = { forcePostFirst: false }) {
     const newDrops = [];
 
     for (const channel of MONITORED_CHANNELS) {
+        if (!channel.channelId || !channel.handle) continue;
         try {
             const latestVideo = await getChannelLatestVideo(channel);
             if (!latestVideo || !latestVideo.videoId) continue;

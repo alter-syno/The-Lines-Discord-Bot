@@ -20,6 +20,7 @@ async function checkYouTubeUpdates(client, options = { forcePostFirst: false }) 
 
         await Promise.allSettled(
             MONITORED_CHANNELS.map(async (channel) => {
+                if (!channel.channelId || !channel.handle) return;
                 try {
                     const latestVideo = await getChannelLatestVideo(channel);
                     if (!latestVideo || !latestVideo.videoId) return;

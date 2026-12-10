@@ -2,6 +2,7 @@ const express = require('express');
 const { getHome } = require('../controller/HomeController');
 const { getHealth, getApiHealth, setGetClient: setHealthGetClient } = require('../controller/HealthController');
 const { getApiPresence, setGetClient: setPresenceGetClient } = require('../controller/PresenceController');
+const { getApiUploads } = require('../controller/UploadsController');
 const { getSitemap } = require('../controller/SitemapController');
 const { getRobots } = require('../controller/RobotsController');
 
@@ -16,6 +17,7 @@ function createRoutes(getClient) {
     router.get('/health', getHealth);
     router.get('/api/health', getApiHealth);
     router.get('/api/presence', getApiPresence);
+    router.get('/api/uploads', getApiUploads);
     router.get('/sitemap.xml', getSitemap);
     router.get('/robots.txt', getRobots);
 

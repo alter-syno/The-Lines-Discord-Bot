@@ -30,6 +30,16 @@ function startServer(clientOrGetter) {
     app.use(express.static(path.join(__dirname, 'views/public')));
     app.use('/public', express.static(path.join(__dirname, 'views/public')));
 
+    app.use('/api', (req, res, next) => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        if (req.method === 'OPTIONS') {
+            return res.sendStatus(204);
+        }
+        next();
+    });
+
     app.use('/', createRoutes(getClient));
 
     const PORT = process.env.PORT || 3000;
