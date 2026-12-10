@@ -3,6 +3,7 @@ const {
     fetchChannelAvatar,
     fetchChannelRssVideos,
     fetchYouTubeChannelFullData,
+    fetchYouTubeChannelTabItems,
 } = require('../../youtube/chunks/YouTubeFeedService');
 
 function clampLimit(raw, fallback = 12, max = 50) {
@@ -108,7 +109,8 @@ async function getApiChannelPage(req, res) {
             });
         }
 
-        const data = await fetchYouTubeChannelFullData(matched, { forceRefresh });
+        const initialLimit = clampLimit(req.query.limit, 12, 30);
+        const data = await fetchYouTubeChannelFullData(matched, { forceRefresh, initialLimit });
 
         return res.status(200).json({
             status: 'ok',
@@ -117,6 +119,8 @@ async function getApiChannelPage(req, res) {
                 ...data.channel,
                 slug: toChannelSlug(matched.name),
             },
+            totalCounts: data.totalCounts,
+            cursors: data.cursors,
             tabs: data.tabs,
         });
     } catch (err) {
@@ -128,4 +132,47 @@ async function getApiChannelPage(req, res) {
     }
 }
 
-module.exports = { getApiUploads, getApiChannelPage };
+async function getApiChannelItems(req, res) {
+    try {
+        const raw = decodeURIComponent(String(req.params.slugOrId || '')).trim();
+        const normalized = toChannelSlug(raw.replace(/^@/, ''));
+        const tab = ['videos', 'shorts', 'live', 'playlists', 'posts'].includes(String(req.query.tab))
+            ? String(req.query.tab)
+            : 'videos';
+        const sort = ['latest', 'popular', 'oldest'].includes(String(req.query.sort))
+            ? String(req.query.sort)
+            : 'latest';
+        const cursor = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : '';
+        const limit = clampLimit(req.query.limit, 12, 30);
+
+        const matched = MONITORED_CHANNELS.find((ch) => {
+            if (!ch.channelId) return false;
+            if (ch.channelId === raw) return true;
+            if (toChannelSlug(ch.name) === normalized) return true;
+            if (ch.handle && toChannelSlug(ch.handle) === normalized) return true;
+            return false;
+        });
+
+        if (!matched) {
+            return res.status(404).json({ status: 'error', message: 'Channel not found.' });
+        }
+
+        const result = await fetchYouTubeChannelTabItems(matched, { tab, sort, cursor, limit });
+        return res.status(200).json({
+            status: 'ok',
+            tab,
+            sort,
+            items: result.items,
+            nextCursor: result.nextCursor,
+            hasMore: result.hasMore,
+        });
+    } catch (err) {
+        console.error('[UploadsController] Failed to fetch channel items:', err.message);
+        return res.status(500).json({
+            status: 'error',
+            message: 'Failed to load more channel items.',
+        });
+    }
+}
+
+module.exports = { getApiUploads, getApiChannelPage, getApiChannelItems };
