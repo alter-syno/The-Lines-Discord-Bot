@@ -4,6 +4,7 @@ const {
     fetchChannelRssVideos,
     fetchYouTubeChannelFullData,
     fetchYouTubeChannelTabItems,
+    fetchYouTubeVideoDetails,
 } = require('../../youtube/chunks/YouTubeFeedService');
 
 function clampLimit(raw, fallback = 12, max = 50) {
@@ -175,4 +176,21 @@ async function getApiChannelItems(req, res) {
     }
 }
 
-module.exports = { getApiUploads, getApiChannelPage, getApiChannelItems };
+async function getApiVideoDetails(req, res) {
+    try {
+        const videoId = String(req.params.videoId || '').trim();
+        if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+            return res.status(400).json({ status: 'error', message: 'Invalid video ID.' });
+        }
+        const details = await fetchYouTubeVideoDetails(videoId);
+        if (!details) {
+            return res.status(404).json({ status: 'error', message: 'Video details not found.' });
+        }
+        return res.status(200).json({ status: 'ok', video: details });
+    } catch (err) {
+        console.error('[UploadsController] Failed to fetch video details:', err.message);
+        return res.status(500).json({ status: 'error', message: 'Failed to load video details.' });
+    }
+}
+
+module.exports = { getApiUploads, getApiChannelPage, getApiChannelItems, getApiVideoDetails };

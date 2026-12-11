@@ -9,6 +9,7 @@ const REQUEST_TIMEOUT_MS = 8000;
 const feedCache = new Map();
 const avatarCache = new Map();
 const channelPageCache = new Map();
+const videoDetailsCache = new Map();
 
 function extractTag(xml, tag) {
     const match = xml.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, 'i'));
@@ -130,7 +131,9 @@ function extractSortTokens(data) {
     const sortTokens = {};
     for (const { data: chip } of chips) {
         const label = getText(chip.text).trim().toLowerCase();
-        const token = chip?.navigationEndpoint?.continuationCommand?.token;
+        const token = chip?.navigationEndpoint?.continuationCommand?.token
+            || chip?.onTap?.innertubeCommand?.continuationCommand?.token
+            || chip?.navigationEndpoint?.commandExecutorCommand?.commands?.find((c) => c.continuationCommand)?.continuationCommand?.token;
         if (token && (label === 'latest' || label === 'popular' || label === 'oldest')) {
             sortTokens[label] = token;
         }
@@ -729,9 +732,84 @@ async function fetchYouTubeChannelTabItems(channel, { tab = 'videos', sort = 'la
     return { items: slice, nextCursor, hasMore: Boolean(nextCursor) };
 }
 
+async function fetchYouTubeVideoDetails(videoId) {
+    if (!videoId) return null;
+    const cached = videoDetailsCache.get(videoId);
+    if (cached && Date.now() - cached.fetchedAt < CHANNEL_PAGE_CACHE_TTL_MS) {
+        return cached.data;
+    }
+
+    const html = await fetchWithTimeout(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`);
+    if (!html) return null;
+
+    let description = '';
+    let viewCountText = '';
+    let publishDate = '';
+    let title = '';
+    let author = '';
+
+    const marker = 'var ytInitialPlayerResponse = ';
+    const idx = html.indexOf(marker);
+    if (idx !== -1) {
+        const start = html.indexOf('{', idx);
+        if (start !== -1) {
+            let depth = 0;
+            let inString = false;
+            let escaped = false;
+            for (let i = start; i < html.length; i++) {
+                const ch = html[i];
+                if (inString) {
+                    if (escaped) escaped = false;
+                    else if (ch === '\\') escaped = true;
+                    else if (ch === '"') inString = false;
+                } else {
+                    if (ch === '"') inString = true;
+                    else if (ch === '{') depth++;
+                    else if (ch === '}') {
+                        depth--;
+                        if (depth === 0) {
+                            try {
+                                const player = JSON.parse(html.slice(start, i + 1));
+                                description = player?.videoDetails?.shortDescription || '';
+                                title = player?.videoDetails?.title || '';
+                                author = player?.videoDetails?.author || '';
+                                const vc = player?.videoDetails?.viewCount;
+                                if (vc) {
+                                    viewCountText = `${Number(vc).toLocaleString('en-US')} views`;
+                                }
+                                publishDate = player?.microformat?.playerMicroformatRenderer?.publishDate || '';
+                            } catch {
+                                // ignore parse error
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (!description) {
+        const descMatch = html.match(/<meta\s+name=["']description["']\s+content=["']([^"']*)["']/i);
+        if (descMatch) description = decodeHtmlEntities(descMatch[1]);
+    }
+
+    const result = {
+        videoId,
+        title,
+        author,
+        description,
+        viewCountText,
+        publishDate,
+    };
+    videoDetailsCache.set(videoId, { data: result, fetchedAt: Date.now() });
+    return result;
+}
+
 module.exports = {
     fetchChannelAvatar,
     fetchChannelRssVideos,
     fetchYouTubeChannelFullData,
     fetchYouTubeChannelTabItems,
+    fetchYouTubeVideoDetails,
 };
