@@ -227,6 +227,15 @@ async function fetchChannelAvatar(channel, { forceRefresh = false } = {}) {
     return cached?.url || channel.avatar || '';
 }
 
+function formatCompactViews(rawViews) {
+    const num = Number.parseInt(rawViews, 10);
+    if (Number.isNaN(num) || num < 0) return '';
+    if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B views`;
+    if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}M views`;
+    if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, '')}K views`;
+    return `${num} views`;
+}
+
 async function fetchChannelRssVideos(channel, limit = 15, { forceRefresh = false } = {}) {
     if (!channel.channelId) return [];
 
@@ -257,6 +266,8 @@ async function fetchChannelRssVideos(channel, limit = 15, { forceRefresh = false
         const authorName = authorBlock ? extractTag(authorBlock[1], 'name') : channel.name;
         const thumbMatch = entry.match(/<media:thumbnail[^>]+url=["']([^"']+)["']/i);
         const thumbnail = (thumbMatch && thumbMatch[1]) || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+        const viewsMatch = entry.match(/<media:statistics[^>]+views=["'](\d+)["']/i);
+        const viewCountText = viewsMatch ? formatCompactViews(viewsMatch[1]) : '';
 
         videos.push({
             videoId,
@@ -270,7 +281,7 @@ async function fetchChannelRssVideos(channel, limit = 15, { forceRefresh = false
             authorName: authorName || channel.name || '',
             detectedAt: published,
             publishedText: published ? '' : 'Recently',
-            viewCountText: '',
+            viewCountText,
             durationText: '',
             notifiedToDiscord: false,
             notifiedAt: null,
