@@ -1,3 +1,6 @@
+const fs = require('fs');
+const path = require('path');
+const { execFile } = require('child_process');
 const { request } = require('undici');
 const { MONITORED_CHANNELS } = require('../../data/youtube');
 const { HTTP_USER_AGENTS } = require('../../api/api');
@@ -419,10 +422,95 @@ async function getChannelRadioCatalog(slug) {
 }
 
 /**
- * Resolves an audio-only stream URL for a YouTube videoId using InnerTube player API.
+ * Resolves an audio-only stream URL for a YouTube videoId using yt-dlp
+ * (auto-downloading the official binary into ./bin if missing), with InnerTube fallback.
  */
+let cachedYtDlpPath = null;
+
+async function ensureYtDlpBinary() {
+    if (cachedYtDlpPath && fs.existsSync(cachedYtDlpPath)) {
+        return cachedYtDlpPath;
+    }
+    if (process.env.YT_DLP_PATH && fs.existsSync(process.env.YT_DLP_PATH)) {
+        cachedYtDlpPath = process.env.YT_DLP_PATH;
+        return cachedYtDlpPath;
+    }
+
+    const isWin = process.platform === 'win32';
+    const binName = isWin ? 'yt-dlp.exe' : 'yt-dlp';
+    const binDir = path.resolve(__dirname, '../../../bin');
+    const localBin = path.join(binDir, binName);
+
+    if (fs.existsSync(localBin)) {
+        cachedYtDlpPath = localBin;
+        return localBin;
+    }
+
+    // Check if yt-dlp is already installed globally on PATH
+    const onPath = await new Promise((resolve) => {
+        execFile(isWin ? 'yt-dlp.exe' : 'yt-dlp', ['--version'], { timeout: 3000 }, (err) => {
+            resolve(!err);
+        });
+    });
+    if (onPath) {
+        cachedYtDlpPath = isWin ? 'yt-dlp.exe' : 'yt-dlp';
+        return cachedYtDlpPath;
+    }
+
+    // Auto-download official yt-dlp binary for current OS
+    try {
+        fs.mkdirSync(binDir, { recursive: true });
+        const downloadUrl = isWin
+            ? 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe'
+            : process.platform === 'darwin'
+            ? 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos'
+            : 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp';
+
+        const res = await request(downloadUrl, { maxRedirections: 5, headersTimeout: 15000, bodyTimeout: 60000 });
+        if (res.statusCode === 200) {
+            const buf = Buffer.from(await res.body.arrayBuffer());
+            fs.writeFileSync(localBin, buf);
+            if (!isWin) fs.chmodSync(localBin, 0o755);
+            cachedYtDlpPath = localBin;
+            console.log('[RadioCatalog] Downloaded yt-dlp binary to', localBin);
+            return localBin;
+        }
+    } catch (err) {
+        console.error('[RadioCatalog] Failed to download yt-dlp:', err.message);
+    }
+
+    return null;
+}
+
 async function resolveYouTubeAudioStreamUrl(videoId) {
     if (!videoId) return null;
+
+    const ytDlp = await ensureYtDlpBinary();
+    if (ytDlp) {
+        const directUrl = await new Promise((resolve) => {
+            execFile(
+                ytDlp,
+                [
+                    '-g',
+                    '-f',
+                    'bestaudio',
+                    '--no-warnings',
+                    '--no-playlist',
+                    `https://www.youtube.com/watch?v=${videoId}`
+                ],
+                { timeout: 15000 },
+                (err, stdout) => {
+                    if (err || !stdout) {
+                        resolve(null);
+                        return;
+                    }
+                    const firstLine = String(stdout).trim().split(/\r?\n/)[0];
+                    resolve(firstLine && firstLine.startsWith('http') ? firstLine : null);
+                }
+            );
+        });
+        if (directUrl) return directUrl;
+    }
 
     const clients = [
         {
