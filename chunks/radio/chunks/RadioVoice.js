@@ -7,7 +7,7 @@ const {
     VOICE_CHANNEL_ID,
     botClient
 } = require('./RadioConstants');
-const { startPlaying } = require('./RadioPlayer');
+const { startPlaying, cleanupFfmpeg } = require('./RadioPlayer');
 
 function playRadio(client = botClient) {
     console.log('[Radio] playRadio called');
@@ -119,10 +119,13 @@ function playRadio(client = botClient) {
 }
 
 function stopRadio() {
+    cleanupFfmpeg();
     if (radioData.player) {
         radioData.player.stop();
     }
     radioData.isPlaying = false;
+    radioData.currentTrack = null;
+    radioData.currentPositionSeconds = 0;
     if (radioData.connection) {
         radioData.connection.destroy();
         radioData.connection = null;

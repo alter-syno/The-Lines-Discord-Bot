@@ -1,11 +1,71 @@
+const { spawn } = require('child_process');
 const {
     AudioPlayerStatus,
     createAudioResource,
+    StreamType,
+    ffmpeg,
     radioData,
     RADIO_URL,
+    RADIO_CHANNEL_ID,
     https,
     http
 } = require('./RadioConstants');
+const {
+    computeRadioState,
+    getChannelRadioCatalog,
+    resolveYouTubeAudioStreamUrl
+} = require('./RadioCatalog');
+
+let panelRefreshCallback = null;
+
+function setPanelRefreshCallback(cb) {
+    panelRefreshCallback = cb;
+}
+
+function cleanupFfmpeg() {
+    if (radioData.ffmpegProcess) {
+        try {
+            radioData.ffmpegProcess.kill('SIGKILL');
+        } catch {
+            // ignore
+        }
+        radioData.ffmpegProcess = null;
+    }
+}
+
+async function refreshDiscordPanel() {
+    if (typeof panelRefreshCallback === 'function') {
+        try {
+            await panelRefreshCallback();
+            return;
+        } catch {
+            // ignore
+        }
+    }
+    const client = require('./RadioConstants').botClient;
+    if (!client || !RADIO_CHANNEL_ID) return;
+    try {
+        const {
+            createRadioEmbed,
+            createChannelSelectRow,
+            createRadioRow
+        } = require('./RadioViewBuilders');
+        const radioChannel = await client.channels.fetch(RADIO_CHANNEL_ID).catch(() => null);
+        if (!radioChannel) return;
+        const messages = await radioChannel.messages.fetch({ limit: 10 }).catch(() => null);
+        const radioMessage = messages?.find(
+            (m) => m.author.id === client.user.id && m.embeds[0]?.data.title === '🎵 Radio Player'
+        );
+        if (radioMessage) {
+            await radioMessage.edit({
+                embeds: [createRadioEmbed()],
+                components: [createChannelSelectRow(), createRadioRow()]
+            });
+        }
+    } catch {
+        // ignore panel refresh errors
+    }
+}
 
 function setupPlayerListeners() {
     if (!radioData.player) return;
@@ -16,9 +76,13 @@ function setupPlayerListeners() {
 
     radioData.player.on(AudioPlayerStatus.Idle, () => {
         console.log('[Radio] Audio player is idle');
+        cleanupFfmpeg();
         if (radioData.isLooping && radioData.isPlaying) {
-            console.log('[Radio] Looping track...');
-            setTimeout(() => startPlaying(), 1000);
+            console.log('[Radio] Advancing to next live synced track...');
+            setTimeout(() => startPlaying(), 500);
+        } else {
+            radioData.isPlaying = false;
+            refreshDiscordPanel();
         }
     });
 
@@ -28,68 +92,134 @@ function setupPlayerListeners() {
 
     radioData.player.on('error', (error) => {
         console.error('[Radio] Audio player error:', error);
+        cleanupFfmpeg();
+        if (radioData.isLooping && radioData.isPlaying) {
+            setTimeout(() => startPlaying(), 1500);
+        }
     });
 }
 
-function startPlaying() {
-    try {
-        console.log('[Radio] Creating audio resource from:', RADIO_URL);
-        console.log('[Radio] FFmpeg path:', require('ffmpeg-static'));
-
-        if (RADIO_URL.startsWith('http://') || RADIO_URL.startsWith('https://')) {
-            const fetchModule = RADIO_URL.startsWith('https://') ? https : http;
-
-            fetchModule.get(RADIO_URL, (response) => {
-                if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
-                    console.log('[Radio] Following redirect to:', response.headers.location);
-                    const redirectModule = response.headers.location.startsWith('https://') ? https : http;
-                    redirectModule.get(response.headers.location, (redirectedResponse) => {
-                        console.log('[Radio] Stream response status:', redirectedResponse.statusCode);
-                        console.log('[Radio] Content-Type:', redirectedResponse.headers['content-type']);
-                        console.log('[Radio] Content-Length:', redirectedResponse.headers['content-length']);
-                        const resource = createAudioResource(redirectedResponse);
-                        radioData.player.play(resource);
-                        radioData.isPlaying = true;
-                        console.log('[Radio] Playing radio stream (redirected)');
-                    }).on('error', (error) => {
-                        console.error('[Radio] Error fetching redirected audio stream:', error);
-                        radioData.isPlaying = false;
-                    });
-                    return;
-                }
-
-                console.log('[Radio] Stream response status:', response.statusCode);
-                console.log('[Radio] Content-Type:', response.headers['content-type']);
-                console.log('[Radio] Content-Length:', response.headers['content-length']);
-
-                if (response.statusCode !== 200) {
-                    console.error('[Radio] Failed to fetch audio, status:', response.statusCode);
+function playFallbackStream() {
+    if (!RADIO_URL) {
+        radioData.isPlaying = false;
+        return;
+    }
+    if (RADIO_URL.startsWith('http://') || RADIO_URL.startsWith('https://')) {
+        const fetchModule = RADIO_URL.startsWith('https://') ? https : http;
+        fetchModule.get(RADIO_URL, (response) => {
+            if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
+                const redirectModule = response.headers.location.startsWith('https://') ? https : http;
+                redirectModule.get(response.headers.location, (redirectedResponse) => {
+                    const resource = createAudioResource(redirectedResponse);
+                    radioData.player.play(resource);
+                    radioData.isPlaying = true;
+                }).on('error', () => {
                     radioData.isPlaying = false;
-                    return;
-                }
-
-                const resource = createAudioResource(response);
-                radioData.player.play(resource);
-                radioData.isPlaying = true;
-                console.log('[Radio] Playing radio stream');
-            }).on('error', (error) => {
-                console.error('[Radio] Error fetching audio stream:', error);
+                });
+                return;
+            }
+            if (response.statusCode !== 200) {
                 radioData.isPlaying = false;
-            });
-        } else {
-            const { createReadStream } = require('fs');
-            const resource = createAudioResource(createReadStream(RADIO_URL));
+                return;
+            }
+            const resource = createAudioResource(response);
             radioData.player.play(resource);
             radioData.isPlaying = true;
-            console.log('[Radio] Playing radio from local file:', RADIO_URL);
+        }).on('error', () => {
+            radioData.isPlaying = false;
+        });
+    } else {
+        const { createReadStream } = require('fs');
+        const resource = createAudioResource(createReadStream(RADIO_URL));
+        radioData.player.play(resource);
+        radioData.isPlaying = true;
+    }
+}
+
+async function startPlaying() {
+    try {
+        cleanupFfmpeg();
+
+        const slug = radioData.activeChannelSlug || 'linenation';
+        const catalog = await getChannelRadioCatalog(slug);
+
+        if (catalog.channel) {
+            radioData.activeChannelSlug = catalog.channel.slug;
+            radioData.activeChannelName = catalog.channel.name;
         }
+
+        if (catalog.tracks && catalog.tracks.length > 0) {
+            const state = computeRadioState(
+                catalog.tracks,
+                Date.now() + (catalog.serverClockOffsetMs || 0)
+            );
+            radioData.currentTrack = state.track;
+            radioData.currentPositionSeconds = state.positionSeconds;
+
+            if (state.track && state.track.videoId && ffmpeg) {
+                const audioUrl = await resolveYouTubeAudioStreamUrl(state.track.videoId);
+                if (audioUrl) {
+                    const seekSec = Math.max(0, Math.floor(state.positionSeconds));
+                    console.log(
+                        `[Radio] Playing audio-only: [${radioData.activeChannelName}] "${state.track.title}" @ ${seekSec}s`
+                    );
+
+                    const proc = spawn(
+                        ffmpeg,
+                        [
+                            '-ss',
+                            String(seekSec),
+                            '-reconnect',
+                            '1',
+                            '-reconnect_streamed',
+                            '1',
+                            '-reconnect_delay_max',
+                            '5',
+                            '-i',
+                            audioUrl,
+                            '-vn',
+                            '-acodec',
+                            'pcm_s16le',
+                            '-f',
+                            's16le',
+                            '-ar',
+                            '48000',
+                            '-ac',
+                            '2',
+                            'pipe:1'
+                        ],
+                        { stdio: ['ignore', 'pipe', 'ignore'] }
+                    );
+
+                    radioData.ffmpegProcess = proc;
+                    proc.on('error', (err) => {
+                        console.error('[Radio] FFmpeg spawn error:', err);
+                    });
+
+                    const resource = createAudioResource(proc.stdout, {
+                        inputType: StreamType.Raw
+                    });
+                    radioData.player.play(resource);
+                    radioData.isPlaying = true;
+                    refreshDiscordPanel();
+                    return;
+                }
+            }
+        }
+
+        console.log('[Radio] Falling back to default RADIO_URL audio stream');
+        playFallbackStream();
+        refreshDiscordPanel();
     } catch (error) {
         console.error('[Radio] Error playing radio:', error);
         radioData.isPlaying = false;
+        refreshDiscordPanel();
     }
 }
 
 module.exports = {
     setupPlayerListeners,
-    startPlaying
+    startPlaying,
+    cleanupFfmpeg,
+    setPanelRefreshCallback
 };

@@ -8,9 +8,14 @@ const {
     safeReply,
     safeUpdate
 } = require('./RadioConstants');
-const { setupPlayerListeners } = require('./RadioPlayer');
+const { setupPlayerListeners, startPlaying } = require('./RadioPlayer');
 const { playRadio, stopRadio } = require('./RadioVoice');
-const { createRadioEmbed, createRadioRow } = require('./RadioViewBuilders');
+const {
+    createRadioEmbed,
+    createChannelSelectRow,
+    createRadioRow
+} = require('./RadioViewBuilders');
+const { RADIO_CHANNELS } = require('./RadioCatalog');
 
 function setupRadio(client) {
     require('./RadioConstants').botClient = client;
@@ -32,12 +37,19 @@ function setupRadio(client) {
                 );
 
                 const radioEmbed = createRadioEmbed();
+                const selectRow = createChannelSelectRow();
                 const radioRow = createRadioRow();
 
                 if (radioMessage) {
-                    await radioMessage.edit({ embeds: [radioEmbed], components: [radioRow] });
+                    await radioMessage.edit({
+                        embeds: [radioEmbed],
+                        components: [selectRow, radioRow]
+                    });
                 } else {
-                    await radioChannel.send({ embeds: [radioEmbed], components: [radioRow] });
+                    await radioChannel.send({
+                        embeds: [radioEmbed],
+                        components: [selectRow, radioRow]
+                    });
                 }
                 console.log(`[Radio] Synced radio player panel in #${radioChannel.name || RADIO_CHANNEL_ID}`);
             }
@@ -54,8 +66,16 @@ function setupRadio(client) {
 
     client.on('interactionCreate', async (interaction) => {
         try {
-            if (!interaction.isButton()) return;
-            if (!['radio_play', 'radio_stop', 'radio_loop'].includes(interaction.customId)) return;
+            const isRadioButton =
+                interaction.isButton() &&
+                ['radio_play', 'radio_stop', 'radio_loop', 'radio_sync'].includes(
+                    interaction.customId
+                );
+            const isChannelSelect =
+                interaction.isStringSelectMenu() &&
+                interaction.customId === 'radio_select_channel';
+
+            if (!isRadioButton && !isChannelSelect) return;
 
             const memberVoice = interaction.member?.voice;
             if (!memberVoice || memberVoice.channelId !== VOICE_CHANNEL_ID) {
@@ -65,33 +85,66 @@ function setupRadio(client) {
                 });
             }
 
+            if (isChannelSelect) {
+                const selectedSlug = interaction.values && interaction.values[0];
+                const found = RADIO_CHANNELS.find((c) => c.slug === selectedSlug);
+                if (found) {
+                    radioData.activeChannelSlug = found.slug;
+                    radioData.activeChannelName = found.name;
+                    radioData.lastAction = `Switched to ${found.name}`;
+                    radioData.lastUser = interaction.user.tag;
+
+                    await safeUpdate(interaction, {
+                        embeds: [createRadioEmbed()],
+                        components: [createChannelSelectRow(), createRadioRow()]
+                    });
+
+                    playRadio(client);
+                    return;
+                }
+            }
+
             if (interaction.customId === 'radio_play') {
-                radioData.lastAction = 'Started';
+                radioData.lastAction = `Started ${radioData.activeChannelName || 'Radio'}`;
                 radioData.lastUser = interaction.user.tag;
                 playRadio(client);
 
-                const radioEmbed = createRadioEmbed();
-                const radioRow = createRadioRow();
-
-                await safeUpdate(interaction, { embeds: [radioEmbed], components: [radioRow] });
+                await safeUpdate(interaction, {
+                    embeds: [createRadioEmbed()],
+                    components: [createChannelSelectRow(), createRadioRow()]
+                });
             } else if (interaction.customId === 'radio_stop') {
                 radioData.lastAction = 'Stopped';
                 radioData.lastUser = interaction.user.tag;
                 stopRadio();
 
-                const radioEmbed = createRadioEmbed();
-                const radioRow = createRadioRow();
-
-                await safeUpdate(interaction, { embeds: [radioEmbed], components: [radioRow] });
+                await safeUpdate(interaction, {
+                    embeds: [createRadioEmbed()],
+                    components: [createChannelSelectRow(), createRadioRow()]
+                });
             } else if (interaction.customId === 'radio_loop') {
                 radioData.isLooping = !radioData.isLooping;
-                radioData.lastAction = radioData.isLooping ? 'Enabled loop' : 'Disabled loop';
+                radioData.lastAction = radioData.isLooping ? 'Enabled 24/7 auto-next' : 'Disabled auto-next';
                 radioData.lastUser = interaction.user.tag;
 
-                const radioEmbed = createRadioEmbed();
-                const radioRow = createRadioRow();
+                await safeUpdate(interaction, {
+                    embeds: [createRadioEmbed()],
+                    components: [createChannelSelectRow(), createRadioRow()]
+                });
+            } else if (interaction.customId === 'radio_sync') {
+                radioData.lastAction = 'Synced to live radio';
+                radioData.lastUser = interaction.user.tag;
 
-                await safeUpdate(interaction, { embeds: [radioEmbed], components: [radioRow] });
+                await safeUpdate(interaction, {
+                    embeds: [createRadioEmbed()],
+                    components: [createChannelSelectRow(), createRadioRow()]
+                });
+
+                if (radioData.connection) {
+                    startPlaying();
+                } else {
+                    playRadio(client);
+                }
             }
         } catch (err) {
             console.error('[Radio Interaction Error]', err);

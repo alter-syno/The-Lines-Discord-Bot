@@ -2,7 +2,9 @@ const {
     EmbedBuilder,
     ActionRowBuilder,
     ButtonBuilder,
-    ButtonStyle
+    ButtonStyle,
+    StringSelectMenuBuilder,
+    StringSelectMenuOptionBuilder
 } = require('discord.js');
 const {
     joinVoiceChannel,
@@ -12,7 +14,8 @@ const {
     AudioPlayerStatus,
     NoSubscriberBehavior,
     entersState,
-    VoiceConnectionStatus
+    VoiceConnectionStatus,
+    StreamType
 } = require('@discordjs/voice');
 const ffmpeg = require('ffmpeg-static');
 if (ffmpeg) process.env.FFMPEG_PATH = ffmpeg;
@@ -31,7 +34,12 @@ const RADIO_URL = process.env.RADIO_URL || RADIO_API.DEFAULT_URL;
 
 const radioData = {
     isPlaying: false,
-    isLooping: false,
+    isLooping: true,
+    activeChannelSlug: 'linenation',
+    activeChannelName: 'Line Nation',
+    currentTrack: null,
+    currentPositionSeconds: 0,
+    ffmpegProcess: null,
     lastAction: null,
     lastUser: null,
     connection: null,
@@ -47,6 +55,8 @@ module.exports = {
     ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle,
+    StringSelectMenuBuilder,
+    StringSelectMenuOptionBuilder,
     joinVoiceChannel,
     getVoiceConnection,
     createAudioPlayer,
@@ -55,6 +65,7 @@ module.exports = {
     NoSubscriberBehavior,
     entersState,
     VoiceConnectionStatus,
+    StreamType,
     ffmpeg,
     https,
     http,
