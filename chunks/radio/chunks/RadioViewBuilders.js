@@ -7,70 +7,56 @@ const {
     StringSelectMenuOptionBuilder,
     radioData
 } = require('./RadioConstants');
-const { RADIO_CHANNELS } = require('./RadioCatalog');
-
-function formatDuration(seconds) {
-    if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
-    const hrs = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    const secs = Math.floor(seconds % 60);
-    if (hrs > 0) {
-        return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    }
-    return `${mins}:${String(secs).padStart(2, '0')}`;
-}
+const { getCachedMixes } = require('./RadioCatalog');
 
 function createRadioEmbed() {
     const status = radioData.isPlaying ? '🔊 Playing (Audio Only)' : '🔇 Stopped';
-    const loopStatus = radioData.isLooping ? '🔁 24/7 Radio' : '▶️ Single Track';
-    const activeChannel =
-        RADIO_CHANNELS.find((c) => c.slug === radioData.activeChannelSlug) ||
-        RADIO_CHANNELS[0];
-    const channelLabel = activeChannel ? activeChannel.name : radioData.activeChannelName || 'Line Nation';
+    const loopStatus = radioData.isLooping ? '🔁 24/7 Radio' : '▶️ Single Mix';
+    const selectedLabel = radioData.activeChannelName || 'The Lines Radio (24/7)';
 
     const track = radioData.currentTrack;
     const nowPlayingText = track
-        ? `🎵 **${track.title}**\n\`${formatDuration(radioData.currentPositionSeconds)} / ${track.durationText || formatDuration(track.durationSeconds)}\` • Synced Live`
-        : 'Select a channel below or press Play to tune in.';
+        ? `🎵 **${track.title}**\nStreaming via The Lines Radio`
+        : 'Pick a mix below or press Play to tune into The Lines Radio.';
 
     const lastActionText = radioData.lastUser
         ? `${radioData.lastAction} by ${radioData.lastUser}`
         : 'No action yet';
 
-    const embed = new EmbedBuilder()
+    return new EmbedBuilder()
         .setTitle('🎵 Radio Player')
-        .setDescription('Pick a channel from the menu below to tune into the live 24/7 synced audio radio.')
+        .setDescription('**The Lines Radio** — Select a mix below or stay on 24/7 Random Auto-Mix.')
         .setColor(radioData.isPlaying ? 0x2ba640 : 0xff0000)
         .addFields(
             { name: 'Status', value: status, inline: true },
-            { name: 'Channel', value: `📻 ${channelLabel}`, inline: true },
+            { name: 'Station', value: `📻 ${selectedLabel}`, inline: true },
             { name: 'Mode', value: loopStatus, inline: true },
             { name: 'Now Playing', value: nowPlayingText, inline: false },
             { name: 'Last Action', value: lastActionText, inline: false }
         )
         .setTimestamp();
-
-    if (track && track.thumbnail) {
-        embed.setThumbnail(track.thumbnail);
-    } else if (activeChannel && activeChannel.avatar) {
-        embed.setThumbnail(activeChannel.avatar);
-    }
-
-    return embed;
 }
 
 function createChannelSelectRow() {
-    const options = RADIO_CHANNELS.slice(0, 25).map((ch) =>
+    const mixes = getCachedMixes();
+    const options = [
         new StringSelectMenuOptionBuilder()
-            .setLabel(ch.name)
-            .setDescription(`Tune into ${ch.name} live audio radio`)
-            .setValue(ch.slug)
-            .setDefault(ch.slug === radioData.activeChannelSlug)
-    );
+            .setLabel('The Lines Radio (24/7 Live Mix)')
+            .setDescription('Synced with The Lines 24/7 Radio stream')
+            .setValue('live')
+            .setDefault(!radioData.activeChannelSlug || radioData.activeChannelSlug === 'live'),
+        ...mixes.slice(0, 24).map((mix) =>
+            new StringSelectMenuOptionBuilder()
+                .setLabel(mix.title.slice(0, 100))
+                .setDescription('Play this mix on The Lines Radio')
+                .setValue(mix.id)
+                .setDefault(mix.id === radioData.activeChannelSlug)
+        )
+    ];
 
     const selectMenu = new StringSelectMenuBuilder()
         .setCustomId('radio_select_channel')
-        .setPlaceholder('📻 Select a Radio Channel...')
+        .setPlaceholder('📻 Select a Mix or 24/7 Radio...')
         .addOptions(options);
 
     return new ActionRowBuilder().addComponents(selectMenu);
@@ -92,7 +78,7 @@ function createRadioRow() {
             .setStyle(radioData.isLooping ? ButtonStyle.Primary : ButtonStyle.Secondary),
         new ButtonBuilder()
             .setCustomId('radio_sync')
-            .setLabel('🔄 Sync Live')
+            .setLabel('⏭️ Next Mix')
             .setStyle(ButtonStyle.Secondary)
     );
 }

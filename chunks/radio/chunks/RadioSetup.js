@@ -15,7 +15,7 @@ const {
     createChannelSelectRow,
     createRadioRow
 } = require('./RadioViewBuilders');
-const { RADIO_CHANNELS } = require('./RadioCatalog');
+const { fetchLiveServerMixes, getCachedMixes } = require('./RadioCatalog');
 
 function setupRadio(client) {
     require('./RadioConstants').botClient = client;
@@ -29,6 +29,7 @@ function setupRadio(client) {
 
     const syncRadioEmbed = async () => {
         try {
+            await fetchLiveServerMixes(true);
             const radioChannel = await client.channels.fetch(RADIO_CHANNEL_ID).catch(console.error);
             if (radioChannel) {
                 const messages = await radioChannel.messages.fetch({ limit: 10 }).catch(() => null);
@@ -87,21 +88,29 @@ function setupRadio(client) {
 
             if (isChannelSelect) {
                 const selectedSlug = interaction.values && interaction.values[0];
-                const found = RADIO_CHANNELS.find((c) => c.slug === selectedSlug);
-                if (found) {
-                    radioData.activeChannelSlug = found.slug;
-                    radioData.activeChannelName = found.name;
-                    radioData.lastAction = `Switched to ${found.name}`;
+                const mixes = getCachedMixes();
+                const found = mixes.find((m) => m.id === selectedSlug);
+                if (selectedSlug === 'live') {
+                    radioData.activeChannelSlug = 'live';
+                    radioData.activeChannelName = 'The Lines Radio (24/7)';
+                    radioData.lastAction = 'Switched to 24/7 Live Mix';
                     radioData.lastUser = interaction.user.tag;
-
-                    await safeUpdate(interaction, {
-                        embeds: [createRadioEmbed()],
-                        components: [createChannelSelectRow(), createRadioRow()]
-                    });
-
-                    playRadio(client);
+                } else if (found) {
+                    radioData.activeChannelSlug = found.id;
+                    radioData.activeChannelName = found.title;
+                    radioData.lastAction = `Selected ${found.title}`;
+                    radioData.lastUser = interaction.user.tag;
+                } else {
                     return;
                 }
+
+                await safeUpdate(interaction, {
+                    embeds: [createRadioEmbed()],
+                    components: [createChannelSelectRow(), createRadioRow()]
+                });
+
+                playRadio(client);
+                return;
             }
 
             if (interaction.customId === 'radio_play') {
@@ -132,7 +141,7 @@ function setupRadio(client) {
                     components: [createChannelSelectRow(), createRadioRow()]
                 });
             } else if (interaction.customId === 'radio_sync') {
-                radioData.lastAction = 'Synced to live radio';
+                radioData.lastAction = 'Skipped to next mix';
                 radioData.lastUser = interaction.user.tag;
 
                 await safeUpdate(interaction, {

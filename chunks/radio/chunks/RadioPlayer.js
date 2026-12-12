@@ -11,9 +11,8 @@ const {
     http
 } = require('./RadioConstants');
 const {
-    computeRadioState,
-    getChannelRadioCatalog,
-    resolveYouTubeAudioStreamUrl
+    getMixStreamUrl,
+    pickNextMix
 } = require('./RadioCatalog');
 
 let panelRefreshCallback = null;
@@ -78,7 +77,7 @@ function setupPlayerListeners() {
         console.log('[Radio] Audio player is idle');
         cleanupFfmpeg();
         if (radioData.isLooping && radioData.isPlaying) {
-            console.log('[Radio] Advancing to next live synced track...');
+            console.log('[Radio] Advancing to next mix...');
             setTimeout(() => startPlaying(), 500);
         } else {
             radioData.isPlaying = false;
@@ -140,99 +139,59 @@ async function startPlaying() {
     try {
         cleanupFfmpeg();
 
-        const slug = radioData.activeChannelSlug || 'linenation';
-        const catalog = await getChannelRadioCatalog(slug);
+        const selectedSlug = radioData.activeChannelSlug || 'live';
+        const lastId = radioData.currentTrack ? radioData.currentTrack.id : null;
+        const mix = await pickNextMix(selectedSlug, lastId);
 
-        if (catalog.channel) {
-            radioData.activeChannelSlug = catalog.channel.slug;
-            radioData.activeChannelName = catalog.channel.name;
-        }
+        if (mix && mix.id && ffmpeg) {
+            radioData.currentTrack = mix;
+            radioData.currentPositionSeconds = 0;
+            const streamUrl = getMixStreamUrl(mix.id);
+            console.log(`[Radio] Streaming audio-only mix: "${mix.title}" -> ${streamUrl}`);
 
-        if (catalog.tracks && catalog.tracks.length > 0) {
-            const state = computeRadioState(
-                catalog.tracks,
-                Date.now() + (catalog.serverClockOffsetMs || 0)
+            const proc = spawn(
+                ffmpeg,
+                [
+                    '-reconnect',
+                    '1',
+                    '-reconnect_streamed',
+                    '1',
+                    '-reconnect_delay_max',
+                    '5',
+                    '-i',
+                    streamUrl,
+                    '-vn',
+                    '-acodec',
+                    'pcm_s16le',
+                    '-f',
+                    's16le',
+                    '-ar',
+                    '48000',
+                    '-ac',
+                    '2',
+                    'pipe:1'
+                ],
+                { stdio: ['ignore', 'pipe', 'pipe'] }
             );
-            radioData.currentTrack = state.track;
-            radioData.currentPositionSeconds = state.positionSeconds;
 
-            if (state.track && state.track.videoId && ffmpeg) {
-                let targetTrack = state.track;
-                let seekSec = Math.max(0, Math.floor(state.positionSeconds));
-                let audioUrl = await resolveYouTubeAudioStreamUrl(targetTrack.videoId);
-
-                // If current synced track failed to resolve, try up to 2 next tracks before falling back
-                if (!audioUrl && catalog.tracks.length > 1) {
-                    for (let offset = 1; offset <= Math.min(2, catalog.tracks.length - 1); offset++) {
-                        const altTrack = catalog.tracks[(state.trackIndex + offset) % catalog.tracks.length];
-                        if (!altTrack || !altTrack.videoId) continue;
-                        const altUrl = await resolveYouTubeAudioStreamUrl(altTrack.videoId);
-                        if (altUrl) {
-                            targetTrack = altTrack;
-                            seekSec = 0;
-                            audioUrl = altUrl;
-                            radioData.currentTrack = altTrack;
-                            radioData.currentPositionSeconds = 0;
-                            break;
-                        }
-                    }
+            radioData.ffmpegProcess = proc;
+            proc.stderr?.on('data', (chunk) => {
+                const line = chunk.toString('utf8').trim();
+                if (line.toLowerCase().includes('error')) {
+                    console.warn('[Radio FFmpeg]', line);
                 }
+            });
+            proc.on('error', (err) => {
+                console.error('[Radio] FFmpeg spawn error:', err);
+            });
 
-                if (audioUrl) {
-                    console.log(
-                        `[Radio] Playing audio-only: [${radioData.activeChannelName}] "${targetTrack.title}" @ ${seekSec}s`
-                    );
-
-                    const ffArgs = [
-                        '-reconnect',
-                        '1',
-                        '-reconnect_streamed',
-                        '1',
-                        '-reconnect_delay_max',
-                        '5'
-                    ];
-                    if (seekSec > 0) {
-                        ffArgs.push('-ss', String(seekSec));
-                    }
-                    ffArgs.push(
-                        '-i',
-                        audioUrl,
-                        '-vn',
-                        '-acodec',
-                        'pcm_s16le',
-                        '-f',
-                        's16le',
-                        '-ar',
-                        '48000',
-                        '-ac',
-                        '2',
-                        'pipe:1'
-                    );
-
-                    const proc = spawn(ffmpeg, ffArgs, {
-                        stdio: ['ignore', 'pipe', 'pipe']
-                    });
-
-                    radioData.ffmpegProcess = proc;
-                    proc.stderr?.on('data', (chunk) => {
-                        const line = chunk.toString('utf8').trim();
-                        if (line.toLowerCase().includes('error')) {
-                            console.warn('[Radio FFmpeg]', line);
-                        }
-                    });
-                    proc.on('error', (err) => {
-                        console.error('[Radio] FFmpeg spawn error:', err);
-                    });
-
-                    const resource = createAudioResource(proc.stdout, {
-                        inputType: StreamType.Raw
-                    });
-                    radioData.player.play(resource);
-                    radioData.isPlaying = true;
-                    refreshDiscordPanel();
-                    return;
-                }
-            }
+            const resource = createAudioResource(proc.stdout, {
+                inputType: StreamType.Raw
+            });
+            radioData.player.play(resource);
+            radioData.isPlaying = true;
+            refreshDiscordPanel();
+            return;
         }
 
         console.log('[Radio] Falling back to default RADIO_URL audio stream');

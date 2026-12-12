@@ -35,8 +35,8 @@ const RADIO_URL = process.env.RADIO_URL || RADIO_API.DEFAULT_URL;
 const radioData = {
     isPlaying: false,
     isLooping: true,
-    activeChannelSlug: 'linenation',
-    activeChannelName: 'Line Nation',
+    activeChannelSlug: 'live',
+    activeChannelName: 'The Lines Radio (24/7)',
     currentTrack: null,
     currentPositionSeconds: 0,
     ffmpegProcess: null,
