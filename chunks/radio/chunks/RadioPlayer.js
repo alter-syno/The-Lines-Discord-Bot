@@ -157,41 +157,69 @@ async function startPlaying() {
             radioData.currentPositionSeconds = state.positionSeconds;
 
             if (state.track && state.track.videoId && ffmpeg) {
-                const audioUrl = await resolveYouTubeAudioStreamUrl(state.track.videoId);
+                let targetTrack = state.track;
+                let seekSec = Math.max(0, Math.floor(state.positionSeconds));
+                let audioUrl = await resolveYouTubeAudioStreamUrl(targetTrack.videoId);
+
+                // If current synced track failed to resolve, try up to 2 next tracks before falling back
+                if (!audioUrl && catalog.tracks.length > 1) {
+                    for (let offset = 1; offset <= Math.min(2, catalog.tracks.length - 1); offset++) {
+                        const altTrack = catalog.tracks[(state.trackIndex + offset) % catalog.tracks.length];
+                        if (!altTrack || !altTrack.videoId) continue;
+                        const altUrl = await resolveYouTubeAudioStreamUrl(altTrack.videoId);
+                        if (altUrl) {
+                            targetTrack = altTrack;
+                            seekSec = 0;
+                            audioUrl = altUrl;
+                            radioData.currentTrack = altTrack;
+                            radioData.currentPositionSeconds = 0;
+                            break;
+                        }
+                    }
+                }
+
                 if (audioUrl) {
-                    const seekSec = Math.max(0, Math.floor(state.positionSeconds));
                     console.log(
-                        `[Radio] Playing audio-only: [${radioData.activeChannelName}] "${state.track.title}" @ ${seekSec}s`
+                        `[Radio] Playing audio-only: [${radioData.activeChannelName}] "${targetTrack.title}" @ ${seekSec}s`
                     );
 
-                    const proc = spawn(
-                        ffmpeg,
-                        [
-                            '-ss',
-                            String(seekSec),
-                            '-reconnect',
-                            '1',
-                            '-reconnect_streamed',
-                            '1',
-                            '-reconnect_delay_max',
-                            '5',
-                            '-i',
-                            audioUrl,
-                            '-vn',
-                            '-acodec',
-                            'pcm_s16le',
-                            '-f',
-                            's16le',
-                            '-ar',
-                            '48000',
-                            '-ac',
-                            '2',
-                            'pipe:1'
-                        ],
-                        { stdio: ['ignore', 'pipe', 'ignore'] }
+                    const ffArgs = [
+                        '-reconnect',
+                        '1',
+                        '-reconnect_streamed',
+                        '1',
+                        '-reconnect_delay_max',
+                        '5'
+                    ];
+                    if (seekSec > 0) {
+                        ffArgs.push('-ss', String(seekSec));
+                    }
+                    ffArgs.push(
+                        '-i',
+                        audioUrl,
+                        '-vn',
+                        '-acodec',
+                        'pcm_s16le',
+                        '-f',
+                        's16le',
+                        '-ar',
+                        '48000',
+                        '-ac',
+                        '2',
+                        'pipe:1'
                     );
+
+                    const proc = spawn(ffmpeg, ffArgs, {
+                        stdio: ['ignore', 'pipe', 'pipe']
+                    });
 
                     radioData.ffmpegProcess = proc;
+                    proc.stderr?.on('data', (chunk) => {
+                        const line = chunk.toString('utf8').trim();
+                        if (line.toLowerCase().includes('error')) {
+                            console.warn('[Radio FFmpeg]', line);
+                        }
+                    });
                     proc.on('error', (err) => {
                         console.error('[Radio] FFmpeg spawn error:', err);
                     });

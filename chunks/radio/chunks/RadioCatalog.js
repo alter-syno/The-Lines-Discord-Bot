@@ -487,27 +487,47 @@ async function resolveYouTubeAudioStreamUrl(videoId) {
 
     const ytDlp = await ensureYtDlpBinary();
     if (ytDlp) {
+        const args = [
+            '-g',
+            '-f',
+            'bestaudio/best',
+            '--no-warnings',
+            '--no-playlist',
+            '--js-runtimes',
+            'node'
+        ];
+
+        const cookiesB64 = (process.env.YT_DLP_COOKIES_B64 || '').trim();
+        if (cookiesB64) {
+            try {
+                const cookiesPath = path.resolve(__dirname, '../../../bin/cookies.txt');
+                fs.mkdirSync(path.dirname(cookiesPath), { recursive: true });
+                fs.writeFileSync(
+                    cookiesPath,
+                    Buffer.from(cookiesB64, 'base64').toString('utf8'),
+                    'utf8'
+                );
+                args.push('--cookies', cookiesPath);
+            } catch {
+                // ignore cookie write errors
+            }
+        }
+
+        args.push(`https://www.youtube.com/watch?v=${videoId}`);
+
         const directUrl = await new Promise((resolve) => {
-            execFile(
-                ytDlp,
-                [
-                    '-g',
-                    '-f',
-                    'bestaudio',
-                    '--no-warnings',
-                    '--no-playlist',
-                    `https://www.youtube.com/watch?v=${videoId}`
-                ],
-                { timeout: 15000 },
-                (err, stdout) => {
-                    if (err || !stdout) {
-                        resolve(null);
-                        return;
+            execFile(ytDlp, args, { timeout: 25000 }, (err, stdout, stderr) => {
+                if (err || !stdout) {
+                    const errMsg = (stderr && String(stderr).trim()) || (err && err.message) || '';
+                    if (errMsg) {
+                        console.warn(`[RadioCatalog] yt-dlp failed for ${videoId}: ${errMsg}`);
                     }
-                    const firstLine = String(stdout).trim().split(/\r?\n/)[0];
-                    resolve(firstLine && firstLine.startsWith('http') ? firstLine : null);
+                    resolve(null);
+                    return;
                 }
-            );
+                const firstLine = String(stdout).trim().split(/\r?\n/)[0];
+                resolve(firstLine && firstLine.startsWith('http') ? firstLine : null);
+            });
         });
         if (directUrl) return directUrl;
     }
