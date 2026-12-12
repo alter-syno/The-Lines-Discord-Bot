@@ -426,60 +426,75 @@ async function getChannelRadioCatalog(slug) {
  * (auto-downloading the official binary into ./bin if missing), with InnerTube fallback.
  */
 let cachedYtDlpPath = null;
+let ytDlpDownloadPromise = null;
 
 async function ensureYtDlpBinary() {
     if (cachedYtDlpPath && fs.existsSync(cachedYtDlpPath)) {
         return cachedYtDlpPath;
     }
-    if (process.env.YT_DLP_PATH && fs.existsSync(process.env.YT_DLP_PATH)) {
-        cachedYtDlpPath = process.env.YT_DLP_PATH;
-        return cachedYtDlpPath;
+    if (ytDlpDownloadPromise) {
+        return ytDlpDownloadPromise;
     }
 
-    const isWin = process.platform === 'win32';
-    const binName = isWin ? 'yt-dlp.exe' : 'yt-dlp';
-    const binDir = path.resolve(__dirname, '../../../bin');
-    const localBin = path.join(binDir, binName);
+    ytDlpDownloadPromise = (async () => {
+        if (process.env.YT_DLP_PATH && fs.existsSync(process.env.YT_DLP_PATH)) {
+            cachedYtDlpPath = process.env.YT_DLP_PATH;
+            return cachedYtDlpPath;
+        }
 
-    if (fs.existsSync(localBin)) {
-        cachedYtDlpPath = localBin;
-        return localBin;
-    }
+        const isWin = process.platform === 'win32';
+        const binName = isWin ? 'yt-dlp.exe' : 'yt-dlp';
+        const binDir = path.resolve(__dirname, '../../../bin');
+        const localBin = path.join(binDir, binName);
 
-    // Check if yt-dlp is already installed globally on PATH
-    const onPath = await new Promise((resolve) => {
-        execFile(isWin ? 'yt-dlp.exe' : 'yt-dlp', ['--version'], { timeout: 3000 }, (err) => {
-            resolve(!err);
-        });
-    });
-    if (onPath) {
-        cachedYtDlpPath = isWin ? 'yt-dlp.exe' : 'yt-dlp';
-        return cachedYtDlpPath;
-    }
-
-    // Auto-download official yt-dlp binary for current OS
-    try {
-        fs.mkdirSync(binDir, { recursive: true });
-        const downloadUrl = isWin
-            ? 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe'
-            : process.platform === 'darwin'
-            ? 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos'
-            : 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp';
-
-        const res = await request(downloadUrl, { maxRedirections: 5, headersTimeout: 15000, bodyTimeout: 60000 });
-        if (res.statusCode === 200) {
-            const buf = Buffer.from(await res.body.arrayBuffer());
-            fs.writeFileSync(localBin, buf);
-            if (!isWin) fs.chmodSync(localBin, 0o755);
+        if (fs.existsSync(localBin)) {
             cachedYtDlpPath = localBin;
-            console.log('[RadioCatalog] Downloaded yt-dlp binary to', localBin);
             return localBin;
         }
-    } catch (err) {
-        console.error('[RadioCatalog] Failed to download yt-dlp:', err.message);
-    }
 
-    return null;
+        // Check if yt-dlp is already installed globally on PATH
+        const onPath = await new Promise((resolve) => {
+            execFile(isWin ? 'yt-dlp.exe' : 'yt-dlp', ['--version'], { timeout: 3000 }, (err) => {
+                resolve(!err);
+            });
+        });
+        if (onPath) {
+            cachedYtDlpPath = isWin ? 'yt-dlp.exe' : 'yt-dlp';
+            return cachedYtDlpPath;
+        }
+
+        // Auto-download official standalone yt-dlp binary for current OS (yt-dlp_linux needs no python3)
+        try {
+            fs.mkdirSync(binDir, { recursive: true });
+            const downloadUrl = isWin
+                ? 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe'
+                : process.platform === 'darwin'
+                ? 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos'
+                : 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux';
+
+            const tmpBin = `${localBin}.tmp`;
+            const res = await request(downloadUrl, { maxRedirections: 5, headersTimeout: 15000, bodyTimeout: 60000 });
+            if (res.statusCode === 200) {
+                const buf = Buffer.from(await res.body.arrayBuffer());
+                fs.writeFileSync(tmpBin, buf);
+                if (!isWin) fs.chmodSync(tmpBin, 0o755);
+                fs.renameSync(tmpBin, localBin);
+                cachedYtDlpPath = localBin;
+                console.log('[RadioCatalog] Downloaded yt-dlp binary to', localBin);
+                return localBin;
+            }
+        } catch (err) {
+            console.error('[RadioCatalog] Failed to download yt-dlp:', err.message);
+        }
+
+        return null;
+    })();
+
+    try {
+        return await ytDlpDownloadPromise;
+    } finally {
+        ytDlpDownloadPromise = null;
+    }
 }
 
 async function resolveYouTubeAudioStreamUrl(videoId) {
